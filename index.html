@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>消費税 内税/外税 切替計算</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; }
+</style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+<main class="max-w-5xl mx-auto p-4 md:p-6">
+  <header class="mb-6">
+    <h1 class="text-2xl md:text-3xl font-bold text-slate-900">消費税 内税/外税 切替計算</h1>
+    <p class="text-sm text-slate-600 mt-1">軽減税率 8% / 標準 10% + 端数処理 3 方式 + 複数行一括 + CSV エクスポート/インポート。</p>
+  </header>
+
+  <section role="alert" class="mb-6 p-4 bg-amber-50 border border-amber-300 rounded text-sm text-amber-900">
+    <strong>ご注意:</strong> 軽減税率の適用判定 (飲食料品/新聞 など) は購入時に要確認です。本ツールは概算用途のみで、<strong>税務助言ではありません</strong>。請求書/領収書の正式金額は会計ソフトまたは税理士確認に従ってください。
+  </section>
+
+  <section class="bg-white p-4 md:p-6 rounded shadow mb-4">
+    <div role="tablist" class="flex gap-2 mb-4 border-b border-slate-200">
+      <button id="tabIn" role="tab" aria-selected="true" class="px-4 py-2 border-b-2 border-sky-600 text-sky-700 font-semibold">内税 → 税抜</button>
+      <button id="tabOut" role="tab" aria-selected="false" class="px-4 py-2 border-b-2 border-transparent text-slate-600">税抜 → 外税</button>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div>
+        <label for="rate" class="block text-sm font-medium mb-1">税率</label>
+        <select id="rate" class="w-full border rounded p-2">
+          <option value="0.10" selected>標準 10%</option>
+          <option value="0.08">軽減 8%</option>
+        </select>
+      </div>
+      <div>
+        <label for="rounding" class="block text-sm font-medium mb-1">端数処理</label>
+        <select id="rounding" class="w-full border rounded p-2">
+          <option value="floor">切捨</option>
+          <option value="round" selected>四捨五入</option>
+          <option value="ceil">切上</option>
+        </select>
+      </div>
+      <div>
+        <label for="modeLabel" class="block text-sm font-medium mb-1">現在モード</label>
+        <div id="modeLabel" class="border rounded p-2 bg-slate-100 text-slate-700 text-sm">内税 → 税抜</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="bg-white p-4 md:p-6 rounded shadow mb-4">
+    <h2 class="text-xl font-semibold mb-4 text-slate-900">複数行一括計算 (最大 20 件)</h2>
+    <div class="flex flex-wrap gap-2 mb-3">
+      <button id="addRow" class="bg-slate-600 text-white px-3 py-1.5 rounded text-sm hover:bg-slate-700" aria-label="行追加">+ 行追加</button>
+      <button id="calcAll" class="bg-sky-600 text-white px-3 py-1.5 rounded text-sm hover:bg-sky-700" aria-label="全行計算">全行計算</button>
+      <button id="clearRows" class="bg-rose-100 text-rose-700 px-3 py-1.5 rounded text-sm hover:bg-rose-200" aria-label="全行クリア">全行クリア</button>
+      <button id="saveHistBtn" class="bg-emerald-600 text-white px-3 py-1.5 rounded text-sm hover:bg-emerald-700" aria-label="履歴に保存">履歴に保存</button>
+      <button id="exportCsv" class="ml-auto bg-indigo-600 text-white px-3 py-1.5 rounded text-sm hover:bg-indigo-700" aria-label="CSVエクスポート">CSV エクスポート</button>
+      <label for="importCsv" class="bg-indigo-100 text-indigo-700 px-3 py-1.5 rounded text-sm hover:bg-indigo-200 cursor-pointer">CSV インポート</label>
+      <input id="importCsv" type="file" accept=".csv,text/csv" class="hidden" />
+    </div>
+    <table class="w-full text-sm border-collapse">
+      <thead class="bg-slate-100">
+        <tr>
+          <th class="border p-2 w-12">#</th>
+          <th class="border p-2">入力金額 (円)</th>
+          <th class="border p-2">税率</th>
+          <th class="border p-2 text-right">税抜</th>
+          <th class="border p-2 text-right">税額</th>
+          <th class="border p-2 text-right">税込</th>
+          <th class="border p-2 w-16"></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+      <tfoot>
+        <tr class="bg-slate-50 font-semibold">
+          <td class="border p-2" colspan="3">合計</td>
+          <td class="border p-2 text-right" id="sumNet">¥0</td>
+          <td class="border p-2 text-right" id="sumTax">¥0</td>
+          <td class="border p-2 text-right" id="sumGross">¥0</td>
+          <td class="border p-2"></td>
+        </tr>
+      </tfoot>
+    </table>
+  </section>
+
+  <section class="bg-white p-4 md:p-6 rounded shadow mb-4">
+    <h2 class="text-xl font-semibold mb-4 text-slate-900">履歴 (最大 30 件)</h2>
+    <ul id="history" class="text-sm space-y-2"></ul>
+    <button id="clearHistory" class="mt-3 text-xs text-rose-600 underline" aria-label="履歴をクリア">履歴クリア</button>
+  </section>
+
+  <footer class="text-xs text-slate-500 text-center mt-8 pb-6">
+    軽減税率の適用判定は購入時要確認。本ツールは税務助言ではない・投資助言ではない。
+  </footer>
+</main>
+
+<script>
+const LS_KEY = 'consumption-tax-calc:history';
+const LS_ROWS = 'consumption-tax-calc:rows';
+const MAX_ROWS = 20;
+
+const $ = (id) => document.getElementById(id);
+
+let mode = 'in'; // 'in' = 内税→税抜 / 'out' = 税抜→外税
+
+function round(n, method) {
+  if (method === 'floor') return Math.floor(n);
+  if (method === 'ceil') return Math.ceil(n);
+  return Math.round(n);
+}
+
+function calcRow(amount, rate, method) {
+  const a = Number(amount) || 0;
+  let net, tax, gross;
+  if (mode === 'in') {
+    // 内税 → 税抜: a は税込
+    gross = a;
+    net = round(a / (1 + rate), method);
+    tax = gross - net;
+  } else {
+    // 税抜 → 外税: a は税抜
+    net = a;
+    tax = round(a * rate, method);
+    gross = net + tax;
+  }
+  return { net, tax, gross };
+}
+
+const fmt = (n) => '¥' + Math.round(n).toLocaleString('ja-JP');
+
+function setMode(m) {
+  mode = m;
+  $('tabIn').setAttribute('aria-selected', m === 'in');
+  $('tabOut').setAttribute('aria-selected', m === 'out');
+  $('tabIn').className = m === 'in'
+    ? 'px-4 py-2 border-b-2 border-sky-600 text-sky-700 font-semibold'
+    : 'px-4 py-2 border-b-2 border-transparent text-slate-600';
+  $('tabOut').className = m === 'out'
+    ? 'px-4 py-2 border-b-2 border-sky-600 text-sky-700 font-semibold'
+    : 'px-4 py-2 border-b-2 border-transparent text-slate-600';
+  $('modeLabel').textContent = m === 'in' ? '内税 → 税抜' : '税抜 → 外税';
+  calcAllRows();
+}
+
+function addRow(amount = '', perRate = null) {
+  const tbody = $('rows');
+  if (tbody.children.length >= MAX_ROWS) {
+    alert(`最大 ${MAX_ROWS} 件までです。`);
+    return;
+  }
+  const idx = tbody.children.length + 1;
+  const tr = document.createElement('tr');
+  const rateVal = perRate ?? $('rate').value;
+  tr.innerHTML = `
+    <td class="border p-2 text-center text-slate-500">${idx}</td>
+    <td class="border p-2"><input type="number" class="w-full border rounded p-1 amount" value="${amount}" step="1" min="0" /></td>
+    <td class="border p-2">
+      <select class="w-full border rounded p-1 rowRate">
+        <option value="0.10" ${rateVal === '0.10' ? 'selected' : ''}>標準 10%</option>
+        <option value="0.08" ${rateVal === '0.08' ? 'selected' : ''}>軽減 8%</option>
+      </select>
+    </td>
+    <td class="border p-2 text-right net">¥0</td>
+    <td class="border p-2 text-right tax">¥0</td>
+    <td class="border p-2 text-right gross">¥0</td>
+    <td class="border p-2 text-center"><button class="text-rose-600 text-xs delBtn" aria-label="この行を削除">削除</button></td>
+  `;
+  tbody.appendChild(tr);
+  tr.querySelector('.amount').addEventListener('input', calcAllRows);
+  tr.querySelector('.rowRate').addEventListener('change', calcAllRows);
+  tr.querySelector('.delBtn').addEventListener('click', () => {
+    tr.remove();
+    reindexRows();
+    calcAllRows();
+  });
+}
+
+function reindexRows() {
+  Array.from($('rows').children).forEach((tr, i) => {
+    tr.children[0].textContent = i + 1;
+  });
+}
+
+function calcAllRows() {
+  const rounding = $('rounding').value;
+  let sumNet = 0, sumTax = 0, sumGross = 0;
+  Array.from($('rows').children).forEach(tr => {
+    const a = +tr.querySelector('.amount').value;
+    const r = parseFloat(tr.querySelector('.rowRate').value);
+    const { net, tax, gross } = calcRow(a, r, rounding);
+    tr.querySelector('.net').textContent = fmt(net);
+    tr.querySelector('.tax').textContent = fmt(tax);
+    tr.querySelector('.gross').textContent = fmt(gross);
+    sumNet += net; sumTax += tax; sumGross += gross;
+  });
+  $('sumNet').textContent = fmt(sumNet);
+  $('sumTax').textContent = fmt(sumTax);
+  $('sumGross').textContent = fmt(sumGross);
+  persistRows();
+  return { sumNet, sumTax, sumGross };
+}
+
+function persistRows() {
+  const rows = Array.from($('rows').children).map(tr => ({
+    amount: +tr.querySelector('.amount').value,
+    rate: tr.querySelector('.rowRate').value,
+  }));
+  try {
+    localStorage.setItem(LS_ROWS, JSON.stringify({ mode, rows }));
+  } catch {}
+}
+
+function restoreRows() {
+  try {
+    const raw = localStorage.getItem(LS_ROWS);
+    if (!raw) { addRow(1000); return; }
+    const { mode: m, rows } = JSON.parse(raw);
+    if (m) setMode(m);
+    if (Array.isArray(rows) && rows.length) {
+      rows.forEach(r => addRow(r.amount, r.rate));
+    } else {
+      addRow(1000);
+    }
+  } catch {
+    addRow(1000);
+  }
+}
+
+function exportCsv() {
+  const rounding = $('rounding').value;
+  const header = 'mode,rate,amount,net,tax,gross';
+  const lines = [header];
+  Array.from($('rows').children).forEach(tr => {
+    const a = +tr.querySelector('.amount').value;
+    const r = parseFloat(tr.querySelector('.rowRate').value);
+    const { net, tax, gross } = calcRow(a, r, rounding);
+    lines.push(`${mode},${r},${a},${net},${tax},${gross}`);
+  });
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `consumption-tax-${new Date().toISOString().slice(0,10)}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function importCsv(file) {
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const text = String(e.target.result || '');
+    const lines = text.split(/\r?\n/).filter(Boolean);
+    const dataLines = lines[0] && lines[0].toLowerCase().includes('amount') ? lines.slice(1) : lines;
+    $('rows').innerHTML = '';
+    let count = 0;
+    for (const line of dataLines) {
+      if (count >= MAX_ROWS) break;
+      const cols = line.split(',');
+      // expect: mode,rate,amount,...  or  rate,amount,...
+      let rate, amount;
+      if (cols.length >= 3 && (cols[0] === 'in' || cols[0] === 'out')) {
+        rate = cols[1]; amount = cols[2];
+      } else if (cols.length >= 2) {
+        rate = cols[0]; amount = cols[1];
+      } else continue;
+      const r = parseFloat(rate);
+      const rateStr = r === 0.08 ? '0.08' : '0.10';
+      addRow(Number(amount) || 0, rateStr);
+      count++;
+    }
+    if (count === 0) addRow(1000);
+    calcAllRows();
+  };
+  reader.readAsText(file);
+}
+
+function saveHistory() {
+  const { sumNet, sumTax, sumGross } = calcAllRows();
+  const entry = {
+    ts: new Date().toISOString(),
+    mode,
+    rounding: $('rounding').value,
+    rows: $('rows').children.length,
+    sumNet, sumTax, sumGross,
+  };
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(LS_KEY) || '[]'); } catch {}
+  list.unshift(entry);
+  list = list.slice(0, 30);
+  localStorage.setItem(LS_KEY, JSON.stringify(list));
+  renderHistory();
+}
+
+function renderHistory() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(LS_KEY) || '[]'); } catch {}
+  const ul = $('history');
+  ul.innerHTML = '';
+  if (list.length === 0) {
+    ul.innerHTML = '<li class="text-slate-500">履歴はありません。</li>';
+    return;
+  }
+  list.forEach(e => {
+    const li = document.createElement('li');
+    li.className = 'p-2 bg-slate-50 rounded border';
+    const d = new Date(e.ts);
+    const modeLabel = e.mode === 'in' ? '内→税抜' : '税抜→外';
+    li.textContent = `${d.toLocaleString('ja-JP')} | ${modeLabel} ${e.rounding} ${e.rows}件 | 税抜 ${fmt(e.sumNet)} 税 ${fmt(e.sumTax)} 税込 ${fmt(e.sumGross)}`;
+    ul.appendChild(li);
+  });
+}
+
+$('tabIn').addEventListener('click', () => setMode('in'));
+$('tabOut').addEventListener('click', () => setMode('out'));
+$('rate').addEventListener('change', () => {
+  // 既定値変更 → 既存行はそのまま、新規追加時のデフォルトになる
+});
+$('rounding').addEventListener('change', calcAllRows);
+$('addRow').addEventListener('click', () => { addRow(0); calcAllRows(); });
+$('calcAll').addEventListener('click', calcAllRows);
+$('clearRows').addEventListener('click', () => {
+  if (!confirm('全行を削除します。よろしいですか?')) return;
+  $('rows').innerHTML = '';
+  addRow(1000);
+  calcAllRows();
+});
+$('saveHistBtn').addEventListener('click', saveHistory);
+$('exportCsv').addEventListener('click', exportCsv);
+$('importCsv').addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (f) importCsv(f);
+  e.target.value = '';
+});
+$('clearHistory').addEventListener('click', () => {
+  if (!confirm('履歴を全件削除します。よろしいですか?')) return;
+  localStorage.removeItem(LS_KEY);
+  renderHistory();
+});
+
+restoreRows();
+calcAllRows();
+renderHistory();
+</script>
+</body>
+</html>
